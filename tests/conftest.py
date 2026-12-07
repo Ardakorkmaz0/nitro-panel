@@ -46,6 +46,11 @@ def fake_sys(tmp_path, monkeypatch):
     monkeypatch.setattr(nitro_panel, "PLATFORM_PROFILE", str(acpi / "platform_profile"))
     monkeypatch.setattr(nitro_panel, "PLATFORM_CHOICES", str(acpi / "platform_profile_choices"))
     monkeypatch.setattr(nitro_panel, "CONFIG_FILE", str(tmp_path / "config" / "config.json"))
+    # No tuned profiles unless a test adds them, whatever this machine has
+    tuned = tmp_path / "tuned"
+    tuned.mkdir()
+    monkeypatch.setattr(nitro_panel, "TUNED_PROFILE_DIRS", (str(tuned),))
+    monkeypatch.setattr(nitro_panel, "TUNED_ACTIVE", str(tuned / "active_profile"))
     monkeypatch.setattr(nitro_panel, "find_hwmon", lambda name: str(hwmon))
     monkeypatch.setattr(nitro_panel, "find_battery", lambda: str(battery))
 
@@ -54,6 +59,7 @@ def fake_sys(tmp_path, monkeypatch):
 
     return SimpleNamespace(
         base=base, kb=kb, sense=sense, acpi=acpi, hwmon=hwmon, battery=battery, read=read,
+        tuned=tuned,
         four_zone=kb / "four_zone_mode", per_zone=kb / "per_zone_mode",
         profile=acpi / "platform_profile", choices=acpi / "platform_profile_choices",
         fan=sense / "fan_speed", limiter=sense / "battery_limiter",

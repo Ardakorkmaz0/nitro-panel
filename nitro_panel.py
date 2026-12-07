@@ -8,8 +8,9 @@ file is made group-writable by the bundled tmpfiles rule; without it, the
 panel falls back to pkexec.
 
 `nitro-panel --daemon` is the optional background service. It applies a
-profile when the charger is plugged in or out, and shows the new power mode
-when the NitroSense key is pressed.
+profile when the charger is plugged in or out, shows the new power mode
+when the NitroSense key is pressed, and keeps tuned's nitro-* profiles in
+step with modes the driver changes itself.
 
 The other command line options (see --help) are what the Plasma widget
 calls. They run without loading GTK, so they stay quick.
@@ -20,8 +21,9 @@ import json
 import os
 import subprocess
 import sys
+import time
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 APP_ID = "io.github.ardakorkmaz0.NitroPanel"
 DAEMON_UNIT = "nitro-panel-daemon.service"
@@ -32,6 +34,9 @@ FOUR_ZONE = f"{BASE}/four_zoned_kb/four_zone_mode"
 PER_ZONE = f"{BASE}/four_zoned_kb/per_zone_mode"
 PLATFORM_PROFILE = "/sys/firmware/acpi/platform_profile"
 PLATFORM_CHOICES = "/sys/firmware/acpi/platform_profile_choices"
+# Where tuned looks for profiles, newest layout first
+TUNED_PROFILE_DIRS = ("/etc/tuned/profiles", "/etc/tuned", "/usr/lib/tuned/profiles", "/usr/lib/tuned")
+TUNED_ACTIVE = "/etc/tuned/active_profile"
 CONFIG_FILE = os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
     "nitro-panel", "config.json",
@@ -114,6 +119,89 @@ def write(path, value):
 
 def writable(path):
     return path is not None and os.access(path, os.W_OK)
+
+
+# --- tuned ------------------------------------------------------------------
+#
+# When tuned runs, it owns the power mode: each of its profiles sets
+# platform_profile together with the CPU settings that go with it. A direct
+# write behind its back changes the firmware mode but leaves the CPU on the
+# old profile's settings (Balanced fans with Turbo clocks, say), and
+# tuned-ppd only follows changes the driver makes itself. So when tuned has a
+# profile named nitro-<mode label> (nitro-eco ... nitro-turbo, see
+# data/tuned), the mode is changed by switching to that profile.
+
+
+def tuned_profile(mode):
+    """The tuned profile for a power mode, or None when there is none."""
+    label = POWER_LABELS.get(mode)
+    if not label:
+        return None
+    name = f"nitro-{label.lower()}"
+    if any(os.path.isfile(os.path.join(d, name, "tuned.conf")) for d in TUNED_PROFILE_DIRS):
+        return name
+    return None
+
+
+def tuned_switch(name):
+    """Ask the tuned daemon to switch profile. Returns True when it did."""
+    try:
+        # busctl answers in about 0.15 s; tuned-adm spends over a second
+        # starting Python first.
+        result = subprocess.run(
+            ["busctl", "call", "com.redhat.tuned", "/Tuned", "com.redhat.tuned.control",
+             "switch_profile", "s", name],
+            capture_output=True, text=True, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if result.returncode == 0 and result.stdout.startswith("(bs) true"):
+        return True
+    log(f"tuned did not switch to {name}: {(result.stdout or result.stderr).strip()}")
+    return False
+
+
+def write_power_mode(mode):
+    """Set the power mode, through tuned when it has a profile for the mode.
+
+    Raises OSError (PermissionError included) like write() when the mode has
+    to be written to sysfs and that fails.
+    """
+    name = tuned_profile(mode)
+    if name and tuned_switch(name):
+        wait_for_mode(mode)
+        return
+    write(PLATFORM_PROFILE, mode)
+
+
+def wait_for_mode(mode, timeout=2.0):
+    """Wait until the firmware reports the mode. Returns True when it does.
+
+    tuned answers a switch before it has applied the profile, and on the way
+    it puts back the mode it started with (often Quiet) for a few tens of
+    milliseconds. Whatever reads the mode right after a switch would see that
+    one: the panel would show it, and sync_tuned would follow it.
+    """
+    deadline = time.monotonic() + timeout
+    while read(PLATFORM_PROFILE) != mode:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def sync_tuned():
+    """Move tuned to the profile of a power mode it did not set itself.
+
+    The NitroSense key and charger events change the mode in the driver.
+    Returns the profile switched to, or None when nothing needed doing.
+    """
+    mode = read(PLATFORM_PROFILE)
+    name = tuned_profile(mode)
+    if name and read(TUNED_ACTIVE) != name and tuned_switch(name):
+        wait_for_mode(mode)
+        return name
+    return None
 
 
 def sense_path(name):
@@ -217,7 +305,7 @@ def apply_profile(profile, power_fallback=None):
             problems.append(f"{POWER_LABELS.get(power, power)} mode is not available right now")
         else:
             try:
-                write(PLATFORM_PROFILE, power)
+                write_power_mode(power)
             except PermissionError:
                 if power_fallback:
                     power_fallback(power)
@@ -356,7 +444,7 @@ def set_power_mode(mode):
     if mode not in (read(PLATFORM_CHOICES) or "").split():
         raise CliError(f"{POWER_LABELS.get(mode, mode)} mode is not available right now")
     try:
-        write(PLATFORM_PROFILE, mode)
+        write_power_mode(mode)
     except PermissionError:
         error = pkexec_power(mode)
         if error:
@@ -816,7 +904,7 @@ class NitroPanel(Gtk.ApplicationWindow):
         if self._updating or not button.get_active():
             return
         try:
-            write(PLATFORM_PROFILE, key)
+            write_power_mode(key)
         except PermissionError:
             self.set_power_with_pkexec(key)
             return
@@ -1067,8 +1155,10 @@ class NitroPanel(Gtk.ApplicationWindow):
 
     def update_daemon(self):
         """Run the background service only while something needs it."""
+        # With nitro-* tuned profiles it also keeps tuned in step with the key
         wanted = bool(self.config.get("on_battery") or self.config.get("on_ac")
-                      or self.config.get("mode_key"))
+                      or self.config.get("mode_key")
+                      or any(tuned_profile(mode) for mode, _label in POWER_MODES))
         action = "enable" if wanted else "disable"
         try:
             proc = Gio.Subprocess.new(
@@ -1190,7 +1280,8 @@ class App(Gtk.Application):
 
 
 class Daemon:
-    """Applies profiles on charger changes and reports NitroSense key presses."""
+    """Applies profiles on charger changes, reports NitroSense key presses and
+    keeps tuned in step with them."""
 
     def __init__(self):
         self.system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -1199,6 +1290,7 @@ class Daemon:
         self.sent_ids = set()
         self.last_notify_ms = 0
         self.pending_apply = None
+        self.pending_sync = None
         self.on_battery = self.read_on_battery()
 
         self.system.signal_subscribe(
@@ -1244,14 +1336,24 @@ class Daemon:
 
     def apply_for_power_source(self):
         self.pending_apply = None
-        if self.on_battery is None:
-            return False
         config = load_config()
-        name = config.get("on_battery" if self.on_battery else "on_ac")
+        name = None
+        if self.on_battery is not None:
+            name = config.get("on_battery" if self.on_battery else "on_ac")
         profile = config["profiles"].get(name) if name else None
         if profile:
             problems = apply_profile(profile)
             log(f"applied “{name}”" + (f", except: {'; '.join(problems)}" if problems else ""))
+        else:
+            # The driver may have restored its own mode; bring tuned along
+            self.sync_tuned()
+        return False
+
+    def sync_tuned(self):
+        self.pending_sync = None
+        name = sync_tuned()
+        if name:
+            log(f"tuned follows the power mode: {name}")
         return False
 
     def watch_mode_key(self):
@@ -1275,8 +1377,14 @@ class Daemon:
         if line is None:
             log("the kernel log watcher stopped, key notifications are off")
             return
-        if "pressed turbo button" in line and load_config().get("mode_key"):
-            GLib.timeout_add(300, self.notify_mode)
+        if "pressed turbo button" in line:
+            if load_config().get("mode_key"):
+                GLib.timeout_add(300, self.notify_mode)
+            # Wait until the key has rested: a tuned switch passes through the
+            # mode tuned started with, and a press during it would cycle from there.
+            if self.pending_sync:
+                GLib.source_remove(self.pending_sync)
+            self.pending_sync = GLib.timeout_add(1500, self.sync_tuned)
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.on_journal_line)
 
     def notify_mode(self):

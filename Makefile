@@ -9,8 +9,11 @@ APPDIR := $(DESTDIR)$(PREFIX)/share/applications
 TMPFILESDIR := $(DESTDIR)$(PREFIX)/lib/tmpfiles.d
 USERUNITDIR := $(DESTDIR)$(PREFIX)/lib/systemd/user
 PLASMOIDDIR := $(DESTDIR)$(PREFIX)/share/plasma/plasmoids/io.github.ardakorkmaz0.nitropanel
+# tuned reads its own profiles from /etc only, whatever PREFIX is
+TUNEDDIR := $(DESTDIR)/etc/tuned/profiles
+TUNED_PROFILES := $(notdir $(wildcard data/tuned/nitro-*))
 
-.PHONY: install uninstall
+.PHONY: install uninstall install-tuned uninstall-tuned
 
 install:
 	install -Dm755 nitro_panel.py $(BINDIR)/nitro-panel
@@ -35,3 +38,11 @@ uninstall:
 	rm -f $(TMPFILESDIR)/nitro-panel.conf
 	rm -f $(USERUNITDIR)/nitro-panel-daemon.service
 	rm -rf $(PLASMOIDDIR)
+
+# Optional: one tuned profile per power mode, for systems that run tuned.
+# Nitro Panel then changes the mode through tuned, so the CPU settings follow.
+install-tuned:
+	for p in $(TUNED_PROFILES); do install -Dm644 data/tuned/$$p/tuned.conf $(TUNEDDIR)/$$p/tuned.conf; done
+
+uninstall-tuned:
+	for p in $(TUNED_PROFILES); do rm -rf $(TUNEDDIR)/$$p; done
