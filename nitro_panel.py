@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 APP_ID = "io.github.ardakorkmaz0.NitroPanel"
 DAEMON_UNIT = "nitro-panel-daemon.service"

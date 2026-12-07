@@ -47,6 +47,8 @@ def test_every_mode_has_a_shipped_profile_that_sets_it():
         # Only Turbo may pin the CPU to its highest clocks
         assert parser["cpu"]["governor"] == "powersave"
         assert (parser["cpu"]["energy_performance_preference"] == "performance") == (label == "Turbo")
+        # Only Eco turns boost off; Quiet's limit comes from the firmware
+        assert (parser["cpu"]["boost"] == "0") == (label == "Eco")
 
 
 def test_no_profiles_means_no_tuned(fake_sys):
