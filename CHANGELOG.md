@@ -3,6 +3,10 @@
 Each release on GitHub is published from its entry here. To release, raise
 `__version__` in `nitro_panel.py`, add an entry for it below and push to `main`.
 
+## 0.4.3 - 2026-12-07
+
+- The Quiet tuned profile keeps CPU boost on. The firmware already holds Quiet at about 25 W, so all-core speed, temperature and fan noise stay the same, but single-core speed goes from 4.0 to 4.7 GHz: on an AN16-41 with a Ryzen 9 7940HS, 18% faster in a single-thread test, with fans still at about 1,930 RPM and the CPU at 76 °C under full load. Eco still turns boost off. Run `sudo make install-tuned` again to pick it up.
+
 ## 0.4.2 - 2026-12-07
 
 - Works with tuned instead of against it. `sudo make install-tuned` adds one tuned profile per power mode (`nitro-eco` to `nitro-turbo`). With them installed, the panel, the widget, `--mode` and profiles change the mode by switching tuned, so the CPU settings change with it. Before, the mode was written behind tuned's back and the CPU could stay on a performance profile in Balanced mode, holding its clocks up and running hot.
