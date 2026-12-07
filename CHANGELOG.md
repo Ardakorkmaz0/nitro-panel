@@ -3,6 +3,12 @@
 Each release on GitHub is published from its entry here. To release, raise
 `__version__` in `nitro_panel.py`, add an entry for it below and push to `main`.
 
+## 0.4.2 - 2026-12-07
+
+- Works with tuned instead of against it. `sudo make install-tuned` adds one tuned profile per power mode (`nitro-eco` to `nitro-turbo`). With them installed, the panel, the widget, `--mode` and profiles change the mode by switching tuned, so the CPU settings change with it. Before, the mode was written behind tuned's back and the CPU could stay on a performance profile in Balanced mode, holding its clocks up and running hot.
+- The background service moves tuned to the right profile after the NitroSense key or a charger change, and runs whenever the tuned profiles are installed.
+- Only the Turbo profile asks the CPU for its highest clocks. Performance raises the firmware's power limits and fan curve but lets the CPU clock down when idle.
+
 ## 0.4.1 - 2026-11-22
 
 - The Plasma widget calls into the BIOS far less often. Linuwu-Sense answers almost every read with an ACPI WMI call, and the widget used to read everything every 10 seconds, all day: about 50 calls a minute. Now, while the popup is closed, it reads the power mode every 10 seconds and the sensors every 30 seconds, about 14 calls a minute. The keyboard, charge limit and light timeout are read when the popup opens, every 10 seconds while it stays open, and after a change.

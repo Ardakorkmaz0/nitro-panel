@@ -108,11 +108,46 @@ The **Automatic** settings and the NitroSense key notification need `nitro-panel
 - It applies the profile after Linuwu-Sense has finished its own charger handling. The driver already remembers a power mode for battery and for plugged in; the profile then sets the mode, fans and keyboard you chose.
 - The NitroSense key gives no key code to the desktop. Linuwu-Sense handles it in the kernel, switches to the next power mode and writes a line to the kernel log. The service watches for that line, so your user must be able to read the kernel log (`journalctl -k` without sudo). On Arch, members of `wheel` can; others can join `systemd-journal`.
 
+## With tuned
+
+tuned (and tuned-ppd, which CachyOS and Fedora use for the desktop power widget) sets the power mode together with CPU settings. If something writes the mode behind its back, the two drift apart: the firmware in Balanced while the CPU still runs a performance profile, for example, which keeps the clocks up and the laptop hot. tuned-ppd only follows mode changes the driver makes itself, and it knows Eco, Balanced and Turbo but not Performance.
+
+Nitro Panel avoids this with one tuned profile per power mode, in [`data/tuned`](data/tuned):
+
+```bash
+sudo make install-tuned
+```
+
+This installs `nitro-eco`, `nitro-quiet`, `nitro-balanced`, `nitro-performance` and `nitro-turbo` into `/etc/tuned/profiles`. While they are there:
+
+- The panel, the widget, `--mode` and profiles change the mode by switching tuned to the matching profile, so the CPU settings follow. Without tuned running they write the mode directly, as before.
+- The background service runs even with no automatic setting on. After the NitroSense key or a charger change it moves tuned to the profile of the mode the driver picked.
+- Only Turbo asks the CPU for its highest clocks (EPP `performance`). The other modes leave it free to clock down when idle.
+
+To keep tuned-ppd from also reacting to the key, with its three-mode mapping, set these in `/etc/tuned/ppd.conf`, point its profiles at the nitro ones, and restart it:
+
+```ini
+[main]
+battery_detection=false
+sysfs_acpi_monitor=false
+
+[profiles]
+power-saver=nitro-quiet
+balanced=nitro-balanced
+performance=nitro-performance
+```
+
+```bash
+sudo systemctl restart tuned-ppd
+```
+
+To remove the profiles, run `sudo make uninstall-tuned`.
+
 ## Good to know
 
 - **Keyboard light timeout on Nitro models:** with Linuwu-Sense as it is today, switching the timeout off makes the light go out 2-3 seconds after the last key press instead of keeping it on. The driver sends 0x88402 there, which on Nitro means "zero seconds"; on an AN16-41, 0x8402 (bit 19 cleared) is what really keeps the light on. A fix is in [this Linuwu-Sense branch](https://github.com/Ardakorkmaz0/Linuwu-Sense/tree/nitro-backlight-timeout). Unless your Linuwu-Sense has it, leave the timeout on.
 
-- Other tools can change the power mode as well: power-profiles-daemon, tuned, or the power widget in your desktop. The panel always shows the mode that is currently active.
+- Other tools can change the power mode as well: power-profiles-daemon, tuned, or the power widget in your desktop. The panel always shows the mode that is currently active. If you use tuned, read [With tuned](#with-tuned).
 - Linuwu-Sense saves your keyboard settings and restores them at boot.
 - On some models the two wave directions may be swapped.
 
